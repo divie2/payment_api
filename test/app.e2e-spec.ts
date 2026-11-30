@@ -27,17 +27,22 @@ describe('Payments API (e2e)', () => {
     const pool = app.get<Pool>(PG_POOL);
     await pool.query('TRUNCATE payments, users');
 
+    
+    
     await request(app.getHttpServer())
-      .post('/auth/register')
-      .send({ email: 'tester@example.com', password: 'supersecret1' })
-      .expect(201);
-
+    .post('/auth/register')
+    .send({ email: 'tester@example.com', password: 'supersecret1' })
+    .expect(201);
+    
+    await pool.query(`UPDATE users SET role = 'admin' WHERE email = 'tester@example.com'`);
+    
     const login = await request(app.getHttpServer())
       .post('/auth/login')
       .send({ email: 'tester@example.com', password: 'supersecret1' })
       .expect(200);
 
     token = login.body.accessToken;
+
 
   });
 
@@ -128,6 +133,25 @@ describe('Payments API (e2e)', () => {
       .expect(200);
     expect(after.body.totalCount).toBe(1);
   });
+
+  it('GET /payments/summary as a customer returns 403', async () => {
+    // a second user, who stays a customer (no UPDATE)
+    await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email: 'customer@example.com', password: 'supersecret1' })
+      .expect(201);
+
+    const login = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'customer@example.com', password: 'supersecret1' })
+      .expect(200);
+
+    return request(app.getHttpServer())
+      .get('/payments/summary')
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
+      .expect(403);
+  });
+
 
 
   afterEach(async () => {

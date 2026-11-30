@@ -4,8 +4,10 @@ import { CreatePaymentDto } from './dto/create-payment.dto.js';
 import type { Payment, PaymentList, PaymentSummary } from './payment.types.js';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto.js';
 import {JwtAuthGuard} from '../auth/jwt-auth.guard.js'
+import { RolesGuard } from '../auth/roles.guard.js';
+import { Roles } from '../auth/roles.decorator.js';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard,RolesGuard)
 @Controller('payments')
 export class PaymentsController {
 
@@ -21,6 +23,7 @@ export class PaymentsController {
         return await this.paymentService.findAll(query)
     }
 
+    @Roles('admin')
     @Get('summary')
     async getSummary(): Promise<PaymentSummary> {
         return await this.paymentService.getSummary()

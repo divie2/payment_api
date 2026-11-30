@@ -1,9 +1,11 @@
-import { Body, Controller, Post, Get, Param, ParseUUIDPipe, NotFoundException, Query } from '@nestjs/common';
+import { Body, Controller, Post, UseGuards, Get, Param, ParseUUIDPipe, NotFoundException, Query } from '@nestjs/common';
 import { PaymentsService } from './payments.service.js';
 import { CreatePaymentDto } from './dto/create-payment.dto.js';
 import type { Payment, PaymentList, PaymentSummary } from './payment.types.js';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto.js';
+import {JwtAuthGuard} from '../auth/jwt-auth.guard.js'
 
+@UseGuards(JwtAuthGuard)
 @Controller('payments')
 export class PaymentsController {
 

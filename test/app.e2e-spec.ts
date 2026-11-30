@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication} from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
@@ -9,6 +9,8 @@ import { PG_POOL } from '../src/database/database.module.js';
 
 describe('Payments API (e2e)', () => {
   let app: INestApplication<App>;
+  let token: string;
+
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -23,8 +25,28 @@ describe('Payments API (e2e)', () => {
 
     // Start every test from an empty table, so results are predictable
     const pool = app.get<Pool>(PG_POOL);
-    await pool.query('TRUNCATE payments');
+    await pool.query('TRUNCATE payments, users');
+
+    await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email: 'tester@example.com', password: 'supersecret1' })
+      .expect(201);
+
+    const login = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'tester@example.com', password: 'supersecret1' })
+      .expect(200);
+
+    token = login.body.accessToken;
+
   });
+
+  it('GET /payments without a token returns 401', () => {
+  return request(app.getHttpServer())
+    .get('/payments')
+    .expect(401);
+  });
+
 
   it('GET /health returns 200', () => {
     return request(app.getHttpServer())
@@ -35,6 +57,8 @@ describe('Payments API (e2e)', () => {
   it('GET /payments/:id with an unknown uuid returns 404', () => {
     return request(app.getHttpServer())
       .get('/payments/00000000-0000-4000-8000-000000000000')
+      .set('Authorization', `Bearer ${token}`)
+
       .expect(404);
   });
 
@@ -42,6 +66,8 @@ describe('Payments API (e2e)', () => {
     return request(app.getHttpServer())
       .post('/payments')
       .send({ amountKobo: -5, customerEmail: 'not-an-email' })
+      .set('Authorization', `Bearer ${token}`)
+
       .expect(400);
   });
 
@@ -50,6 +76,8 @@ describe('Payments API (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/payments')
       .send({ amountKobo: 7500, customerEmail: 'e2e@example.com' })
+      .set('Authorization', `Bearer ${token}`)
+
       .expect(201);                       // which status code means "created"?
 
     // 2. Read it back using the id the API gave us
@@ -57,39 +85,49 @@ describe('Payments API (e2e)', () => {
 
     const fetched = await request(app.getHttpServer())
       .get(`/payments/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+
       .expect(200);
 
-    
+
 
     // 3. Check the data survived the trip
     expect(fetched.body.amountKobo).toBe(7500);
     expect(fetched.body.status).toBe('pending');   // what status does every new payment start with?  
   });
 
-it('GET /payments?page=0 should return 400', async () => {
-  await request(app.getHttpServer()) // Use `request(app)` if using plain Express
-    .get('/payments?page=0')
-    .expect(400);
-});
+  it('GET /payments?page=0 should return 400', async () => {
+    await request(app.getHttpServer()) // Use `request(app)` if using plain Express
+      .get('/payments?page=0')
+      .set('Authorization', `Bearer ${token}`)
 
-it('GET /payments/summary counts exactly what is in the table', async () => {
-  // The table is empty (TRUNCATE in beforeEach), so we know the exact answer
-  const empty = await request(app.getHttpServer())
-    .get('/payments/summary')
-    .expect(200);
-  expect(empty.body.totalCount).toBe(0);
+      .expect(400);
+  });
 
-  // Add one payment, and the count must be exactly 1
-  await request(app.getHttpServer())
-    .post('/payments')
-    .send({ amountKobo: 1000, customerEmail: 'e2e@example.com' })
-    .expect(201);
+  it('GET /payments/summary counts exactly what is in the table', async () => {
+    // The table is empty (TRUNCATE in beforeEach), so we know the exact answer
+    const empty = await request(app.getHttpServer())
+      .get('/payments/summary')
+      .set('Authorization', `Bearer ${token}`)
 
-  const after = await request(app.getHttpServer())
-    .get('/payments/summary')
-    .expect(200);
-  expect(after.body.totalCount).toBe(1);
-});
+      .expect(200);
+    expect(empty.body.totalCount).toBe(0);
+
+    // Add one payment, and the count must be exactly 1
+    await request(app.getHttpServer())
+      .post('/payments')
+      .send({ amountKobo: 1000, customerEmail: 'e2e@example.com' })
+      .set('Authorization', `Bearer ${token}`)
+
+      .expect(201);
+
+    const after = await request(app.getHttpServer())
+      .get('/payments/summary')
+      .set('Authorization', `Bearer ${token}`)
+
+      .expect(200);
+    expect(after.body.totalCount).toBe(1);
+  });
 
 
   afterEach(async () => {

@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ConflictException } from '@nestjs/common';
 import { PG_POOL } from '../database/database.module.js';
 import { Pool } from 'pg'
 import { CreatePaymentDto } from './dto/create-payment.dto.js';
@@ -62,7 +62,7 @@ export class PaymentsService {
 
     }
 
-    async getSummary() : Promise<PaymentSummary> {
+    async getSummary(): Promise<PaymentSummary> {
         const result = await this.pool.query<PaymentSummaryRow>(
             `
     SELECT 
@@ -80,10 +80,47 @@ export class PaymentsService {
 
         return {
 
-            totalCount: summary.totalCount, 
+            totalCount: summary.totalCount,
             byStatus: summary.byStatus,
-            successAmountKobo: Number(summary.successAmountKobo), 
+            successAmountKobo: Number(summary.successAmountKobo),
             averageAmountKobo: summary.averageAmountKobo
         }
     }
+
+    async complete(id: string): Promise<Payment> {
+        const client = await this.pool.connect();          // borrow ONE connection for the whole transaction
+
+        try {
+            await client.query('BEGIN');
+
+            // Lock this row: anyone else trying to lock it must WAIT until we COMMIT or ROLLBACK
+            const result = await client.query<PaymentRow>(
+                'SELECT * FROM payments WHERE id = $1 FOR UPDATE',
+                [id],
+            );
+            const row = result.rows[0];
+
+            if (!row) {
+                throw new NotFoundException('Payment not found');
+            }
+            if (row.status !== 'pending') {                        // only this status can be completed
+                throw new ConflictException(`Payment is already ${row.status}`);
+            }
+
+            const updated = await client.query<PaymentRow>(
+                `UPDATE payments SET status = 'success', updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+                [id],
+            );
+
+            await client.query('COMMIT');                         // make the change permanent and release the lock
+            return toPayment(updated.rows[0]);
+        } catch (err) {
+            await client.query('ROLLBACK');                         // undo everything since BEGIN
+            throw err;
+        } finally {
+            client.release();                                      // give the connection BACK to the pool
+        }
+    }
+
 }

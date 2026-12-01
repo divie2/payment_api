@@ -152,6 +152,22 @@ describe('Payments API (e2e)', () => {
       .expect(403);
   });
 
+  it('POST /auth/login is rate limited after 5 attempts', async () => {
+    // beforeEach already logged in ONCE, so how many more attempts are allowed?
+    for (let i = 0; i < 4; i++) {
+      await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: 'tester@example.com', password: 'wrongpass1' })
+        .expect(401);
+    }
+
+    return request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'tester@example.com', password: 'wrongpass1' })
+      .expect(429);
+  });
+
+
 
 
   afterEach(async () => {

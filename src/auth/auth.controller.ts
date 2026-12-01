@@ -3,7 +3,7 @@ import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import {JwtAuthGuard} from './jwt-auth.guard.js'
-
+import { Throttle } from '@nestjs/throttler';
 
 
 @Controller('auth')
@@ -23,7 +23,9 @@ export class AuthController {
              return await this.authService.register(dto)
             }
     
+    @Post('login')
     @HttpCode(200)
+    @Throttle({ default: { limit: 5, ttl: 60_000 } })   // 5 attempts per minute
     @Post('login')
         async login(@Body() dto: LoginDto):Promise<{accessToken: string;}> {
             return await this.authService.login(dto)

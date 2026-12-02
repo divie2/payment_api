@@ -168,6 +168,26 @@ describe('Payments API (e2e)', () => {
   });
 
 
+  it('two simultaneous completes: exactly one succeeds', async () => {
+  // create a payment to fight over
+  const created = await request(app.getHttpServer())
+    .post('/payments')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ amountKobo: 3000, customerEmail: 'race@example.com' })
+    .expect(201);
+  const id = created.body.id;
+
+  // fire BOTH requests at the same time, without awaiting the first before sending the second
+  const [a, b] = await Promise.all([
+    request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
+    request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
+  ]);
+
+  // we don't know WHICH one wins, so sort the two status codes
+  const statuses = [a.status, b.status].sort();
+  expect(statuses).toEqual([200, 409]);    // smallest first
+});
+
 
 
   afterEach(async () => {

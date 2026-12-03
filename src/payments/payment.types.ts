@@ -7,8 +7,10 @@ export interface PaymentRow {
     status: "pending" | "success" | "failed";
     customer_email: string;
     description: string | null;
+    idempotency_key: string | null;
     created_at: Date;
     updated_at: Date;
+
 }
 
 export interface PaymentSummaryRow {

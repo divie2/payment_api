@@ -10,16 +10,27 @@ export class PaymentsService {
 
     constructor(@Inject(PG_POOL) private readonly pool: Pool) { }
 
-    async create(dto: CreatePaymentDto): Promise<Payment> {
+    async create(dto: CreatePaymentDto, idempotencyKey: string): Promise<Payment> {
+    try {
         const result = await this.pool.query<PaymentRow>(
-            `INSERT INTO payments (amount_kobo, customer_email, description)
-        VALUES ($1,$2,$3)
+        `INSERT INTO payments (amount_kobo, customer_email, description, idempotency_key)
+        VALUES ($1, $2, $3, $4)
         RETURNING *`,
-            [dto.amountKobo, dto.customerEmail, dto.description ?? null]
+        [dto.amountKobo, dto.customerEmail, dto.description ?? null, idempotencyKey],
         );
         return toPayment(result.rows[0]);
+    } catch (err: any) {
+        if (err.code === '23505') {                       // unique violation: same code as in register
+        // this key was already used, so return the payment that was created the first time
+        const existing = await this.pool.query<PaymentRow>(
+            'SELECT * FROM payments WHERE idempotency_key = $1',
+            [idempotencyKey],
+        );
+        return toPayment(existing.rows[0]);
+        }
+        throw err;
     }
-
+}
     async findOne(id: string): Promise<Payment | undefined> {
         const result = await this.pool.query<PaymentRow>(
             'SELECT * FROM payments WHERE id = $1', [id]

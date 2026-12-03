@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, UseGuards, Get, Param, ParseUUIDPipe, NotFoundException, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, UseGuards, Get, Param, ParseUUIDPipe, NotFoundException, Query, Headers, BadRequestException } from '@nestjs/common';
 import { PaymentsService } from './payments.service.js';
 import { CreatePaymentDto } from './dto/create-payment.dto.js';
 import type { Payment, PaymentList, PaymentSummary } from './payment.types.js';
@@ -14,8 +14,14 @@ export class PaymentsController {
     constructor(private readonly paymentService: PaymentsService) { }
 
     @Post()
-    async create(@Body() dto: CreatePaymentDto): Promise<Payment> {
-        return await this.paymentService.create(dto)
+    async create(
+        @Body() dto: CreatePaymentDto,
+        @Headers('idempotency-key') idempotencyKey?: string,       // import Headers from @nestjs/common
+    ): Promise<Payment> {
+        if (!idempotencyKey) {
+            throw new BadRequestException('Idempotency-Key header is required');    // missing input from the client: which exception?
+        }
+        return this.paymentService.create(dto, idempotencyKey);
     }
 
     @Get()

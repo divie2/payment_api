@@ -6,6 +6,7 @@ import { AppModule } from './../src/app.module.js';
 import { setupApp } from '../src/setup-app.js';
 import { Pool } from 'pg';
 import { PG_POOL } from '../src/database/database.module.js';
+import { randomUUID } from 'node:crypto';
 
 describe('Payments API (e2e)', () => {
   let app: INestApplication<App>;
@@ -72,6 +73,7 @@ describe('Payments API (e2e)', () => {
       .post('/payments')
       .send({ amountKobo: -5, customerEmail: 'not-an-email' })
       .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', randomUUID())
 
       .expect(400);
   });
@@ -82,6 +84,7 @@ describe('Payments API (e2e)', () => {
       .post('/payments')
       .send({ amountKobo: 7500, customerEmail: 'e2e@example.com' })
       .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', randomUUID())
 
       .expect(201);                       // which status code means "created"?
 
@@ -123,6 +126,7 @@ describe('Payments API (e2e)', () => {
       .post('/payments')
       .send({ amountKobo: 1000, customerEmail: 'e2e@example.com' })
       .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', randomUUID())
 
       .expect(201);
 
@@ -173,6 +177,7 @@ describe('Payments API (e2e)', () => {
   const created = await request(app.getHttpServer())
     .post('/payments')
     .set('Authorization', `Bearer ${token}`)
+    .set('Idempotency-Key', randomUUID())
     .send({ amountKobo: 3000, customerEmail: 'race@example.com' })
     .expect(201);
   const id = created.body.id;
@@ -187,6 +192,35 @@ describe('Payments API (e2e)', () => {
   const statuses = [a.status, b.status].sort();
   expect(statuses).toEqual([200, 409]);    // smallest first
 });
+
+  it('POST /payments without an Idempotency-Key returns 400', () => {
+    return request(app.getHttpServer())
+      .post('/payments')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amountKobo: 4000, customerEmail: 'retry@example.com' })
+      .expect(400);
+  });
+
+  it('POST /payments retried with the same Idempotency-Key returns the original payment', async () => {
+    const key = randomUUID();
+    const send = () =>
+      request(app.getHttpServer())
+        .post('/payments')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', key)
+        .send({ amountKobo: 4000, customerEmail: 'retry@example.com' });
+
+    const first = await send();
+    const retry = await send();
+
+    // same payment returned, and only ONE row exists
+    expect(retry.body.id).toBe(first.body.id);
+    const summary = await request(app.getHttpServer())
+      .get('/payments/summary')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(summary.body.totalCount).toBe(1);
+  });
 
 
 

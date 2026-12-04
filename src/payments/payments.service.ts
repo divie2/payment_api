@@ -1,4 +1,5 @@
-import { Injectable, Inject, NotFoundException, ConflictException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Injectable, Inject, NotFoundException, ConflictException,UnprocessableEntityException} from '@nestjs/common';
 import { PG_POOL } from '../database/database.module.js';
 import { Pool } from 'pg'
 import { CreatePaymentDto } from './dto/create-payment.dto.js';
@@ -10,26 +11,36 @@ export class PaymentsService {
 
     constructor(@Inject(PG_POOL) private readonly pool: Pool) { }
 
-    async create(dto: CreatePaymentDto, idempotencyKey: string): Promise<Payment> {
-    try {
-        const result = await this.pool.query<PaymentRow>(
-        `INSERT INTO payments (amount_kobo, customer_email, description, idempotency_key)
-        VALUES ($1, $2, $3, $4)
-        RETURNING *`,
-        [dto.amountKobo, dto.customerEmail, dto.description ?? null, idempotencyKey],
-        );
-        return toPayment(result.rows[0]);
-    } catch (err: any) {
-        if (err.code === '23505') {                       // unique violation: same code as in register
-        // this key was already used, so return the payment that was created the first time
-        const existing = await this.pool.query<PaymentRow>(
-            'SELECT * FROM payments WHERE idempotency_key = $1',
-            [idempotencyKey],
-        );
-        return toPayment(existing.rows[0]);
-        }
-        throw err;
+async create(dto: CreatePaymentDto, idempotencyKey: string): Promise<Payment> {
+  // fingerprint of the request: fields in a FIXED order, so the same body always gives the same hash
+  const requestHash = createHash('sha256')
+    .update(JSON.stringify([dto.amountKobo, dto.customerEmail, dto.description ?? null]))
+    .digest('hex');
+
+  try {
+    const result = await this.pool.query<PaymentRow>(
+      `INSERT INTO payments (amount_kobo, customer_email, description, idempotency_key, request_hash)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [dto.amountKobo, dto.customerEmail, dto.description ?? null, idempotencyKey, requestHash],
+    );
+    return toPayment(result.rows[0]);
+    
+  } catch (err: any) {
+    if (err.code === '23505') {
+      const existing = await this.pool.query<PaymentRow>(
+        'SELECT * FROM payments WHERE idempotency_key = $1',
+        [idempotencyKey],
+      );
+      const row = existing.rows[0];
+
+      if (row.request_hash !== requestHash) {          // the stored fingerprint vs this request's
+        throw new UnprocessableEntityException('Idempotency-Key was already used with a different request');
+      }
+      return toPayment(row);                     // same body: a genuine retry
     }
+    throw err;
+  }
 }
     async findOne(id: string): Promise<Payment | undefined> {
         const result = await this.pool.query<PaymentRow>(

@@ -8,6 +8,7 @@ export interface PaymentRow {
     customer_email: string;
     description: string | null;
     idempotency_key: string | null;
+    request_hash: string | null;
     created_at: Date;
     updated_at: Date;
 

@@ -222,6 +222,23 @@ describe('Payments API (e2e)', () => {
     expect(summary.body.totalCount).toBe(1);
   });
 
+  it('same Idempotency-Key with a different body returns 422', async () => {
+    const key = randomUUID();
+    await request(app.getHttpServer())
+      .post('/payments')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', key)
+      .send({ amountKobo: 4000, customerEmail: 'retry@example.com' })
+      .expect(201);
+
+    return request(app.getHttpServer())
+      .post('/payments')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', key)
+      .send({ amountKobo: 9000, customerEmail: 'retry@example.com' })
+      .expect(422);
+  });
+
 
 
   afterEach(async () => {

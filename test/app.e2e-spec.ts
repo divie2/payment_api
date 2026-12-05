@@ -6,7 +6,7 @@ import { AppModule } from './../src/app.module.js';
 import { setupApp } from '../src/setup-app.js';
 import { Pool } from 'pg';
 import { PG_POOL } from '../src/database/database.module.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 
 describe('Payments API (e2e)', () => {
   let app: INestApplication<App>;
@@ -18,7 +18,7 @@ describe('Payments API (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ rawBody: true });
 
     setupApp(app)
 
@@ -28,15 +28,15 @@ describe('Payments API (e2e)', () => {
     const pool = app.get<Pool>(PG_POOL);
     await pool.query('TRUNCATE payments, users');
 
-    
-    
+
+
     await request(app.getHttpServer())
-    .post('/auth/register')
-    .send({ email: 'tester@example.com', password: 'supersecret1' })
-    .expect(201);
-    
+      .post('/auth/register')
+      .send({ email: 'tester@example.com', password: 'supersecret1' })
+      .expect(201);
+
     await pool.query(`UPDATE users SET role = 'admin' WHERE email = 'tester@example.com'`);
-    
+
     const login = await request(app.getHttpServer())
       .post('/auth/login')
       .send({ email: 'tester@example.com', password: 'supersecret1' })
@@ -48,9 +48,9 @@ describe('Payments API (e2e)', () => {
   });
 
   it('GET /payments without a token returns 401', () => {
-  return request(app.getHttpServer())
-    .get('/payments')
-    .expect(401);
+    return request(app.getHttpServer())
+      .get('/payments')
+      .expect(401);
   });
 
 
@@ -173,25 +173,25 @@ describe('Payments API (e2e)', () => {
 
 
   it('two simultaneous completes: exactly one succeeds', async () => {
-  // create a payment to fight over
-  const created = await request(app.getHttpServer())
-    .post('/payments')
-    .set('Authorization', `Bearer ${token}`)
-    .set('Idempotency-Key', randomUUID())
-    .send({ amountKobo: 3000, customerEmail: 'race@example.com' })
-    .expect(201);
-  const id = created.body.id;
+    // create a payment to fight over
+    const created = await request(app.getHttpServer())
+      .post('/payments')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ amountKobo: 3000, customerEmail: 'race@example.com' })
+      .expect(201);
+    const id = created.body.id;
 
-  // fire BOTH requests at the same time, without awaiting the first before sending the second
-  const [a, b] = await Promise.all([
-    request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
-    request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
-  ]);
+    // fire BOTH requests at the same time, without awaiting the first before sending the second
+    const [a, b] = await Promise.all([
+      request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
+      request(app.getHttpServer()).post(`/payments/${id}/complete`).set('Authorization', `Bearer ${token}`),
+    ]);
 
-  // we don't know WHICH one wins, so sort the two status codes
-  const statuses = [a.status, b.status].sort();
-  expect(statuses).toEqual([200, 409]);    // smallest first
-});
+    // we don't know WHICH one wins, so sort the two status codes
+    const statuses = [a.status, b.status].sort();
+    expect(statuses).toEqual([200, 409]);    // smallest first
+  });
 
   it('POST /payments without an Idempotency-Key returns 400', () => {
     return request(app.getHttpServer())
@@ -237,6 +237,39 @@ describe('Payments API (e2e)', () => {
       .set('Idempotency-Key', key)
       .send({ amountKobo: 9000, customerEmail: 'retry@example.com' })
       .expect(422);
+  });
+
+    describe('POST /webhooks/paystack', () => {
+    const body = JSON.stringify({ event: 'charge.success', data: { reference: 'e2e-ref-1' } });
+    const sign = (raw: string) =>
+      createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!).update(raw).digest('hex');   // BLANK: which env var?
+
+    it('rejects a request with no signature (401)', () => {
+      return request(app.getHttpServer())
+        .post('/webhooks/paystack')
+        .set('Content-Type', 'application/json')
+        .send(body)
+        .expect(401);
+    });
+
+    it('accepts a correctly signed request (200)', () => {
+      return request(app.getHttpServer())
+        .post('/webhooks/paystack')
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', sign(body))      // BLANK: sign WHAT?
+        .send(body)
+        .expect(200);
+    });
+
+    it('rejects a tampered body with a real signature (401)', () => {
+      const tampered = body.replace('e2e-ref-1', 'e2e-ref-2');
+      return request(app.getHttpServer())
+        .post('/webhooks/paystack')
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', sign(body))      // BLANK: sign the ORIGINAL or the tampered one?
+        .send(tampered)
+        .expect(401);
+    });
   });
 
 

@@ -1,18 +1,22 @@
-import { Controller, Post, Req, Headers, HttpCode, UnauthorizedException } from '@nestjs/common';
+import { Controller, Post, Req, Headers, HttpCode, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { SkipThrottle } from '@nestjs/throttler';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { WebhooksService } from './webhooks.service.js';
 
 @SkipThrottle()            // Paystack can send many events in a burst; don't 429 them
 @Controller('webhooks')
 export class WebhooksController {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly webhooks: WebhooksService,
+  ) {}
 
   @Post('paystack')
   @HttpCode(200)          // BLANK 1: what status tells Paystack "got it, stop retrying"?
-  handlePaystack(
+  async handlePaystack(
     @Req() req: RawBodyRequest<Request>,
     @Headers('x-paystack-signature') signature: string | undefined,
   ) {
@@ -26,7 +30,13 @@ export class WebhooksController {
       throw new UnauthorizedException('Invalid signature');
     }
 
-    return { received: true };   // later: save the event + process it
+    // never let a missing value become part of the unique key
+    if (!req.body?.event || req.body?.data?.id === undefined) {
+      throw new BadRequestException('Malformed webhook payload');
+    }
+
+    const isNew = await this.webhooks.record(req.body);
+    return { received: true, duplicate: !isNew };
   }
 
   // compares two strings in the same amount of time, whether they match early or late

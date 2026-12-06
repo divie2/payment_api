@@ -26,7 +26,7 @@ describe('Payments API (e2e)', () => {
 
     // Start every test from an empty table, so results are predictable
     const pool = app.get<Pool>(PG_POOL);
-    await pool.query('TRUNCATE payments, users');
+    await pool.query('TRUNCATE payments, users, webhook_events');
 
 
 
@@ -240,7 +240,7 @@ describe('Payments API (e2e)', () => {
   });
 
     describe('POST /webhooks/paystack', () => {
-    const body = JSON.stringify({ event: 'charge.success', data: { reference: 'e2e-ref-1' } });
+    const body = JSON.stringify({ event: 'charge.success', data: { id: 1001, reference: 'e2e-ref-1' } });
     const sign = (raw: string) =>
       createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!).update(raw).digest('hex');   // BLANK: which env var?
 

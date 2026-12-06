@@ -9,6 +9,7 @@ export interface PaymentRow {
     description: string | null;
     idempotency_key: string | null;
     request_hash: string | null;
+    reference: string;
     created_at: Date;
     updated_at: Date;
 
@@ -45,6 +46,7 @@ export interface Payment {
     status: "pending" | "success" | "failed";
     customerEmail: string;
     description: string | null;
+    reference: string;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -71,6 +73,7 @@ export function toPayment(row: PaymentRow): Payment {
         status: row.status,
         customerEmail: row.customer_email,
         description: row.description,
+        reference: row.reference,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
 

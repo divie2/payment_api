@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Inject, NotFoundException, ConflictException,UnprocessableEntityException} from '@nestjs/common';
 import { PG_POOL } from '../database/database.module.js';
 import { Pool } from 'pg'
@@ -17,12 +17,15 @@ async create(dto: CreatePaymentDto, idempotencyKey: string): Promise<Payment> {
     .update(JSON.stringify([dto.amountKobo, dto.customerEmail, dto.description ?? null]))
     .digest('hex');
 
+  // our id for this payment at Paystack; Paystack sends it back as data.reference in webhooks
+  const reference = `pay_${randomUUID()}`;
+
   try {
     const result = await this.pool.query<PaymentRow>(
-      `INSERT INTO payments (amount_kobo, customer_email, description, idempotency_key, request_hash)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO payments (amount_kobo, customer_email, description, idempotency_key, request_hash, reference)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [dto.amountKobo, dto.customerEmail, dto.description ?? null, idempotencyKey, requestHash],
+      [dto.amountKobo, dto.customerEmail, dto.description ?? null, idempotencyKey, requestHash, reference],
     );
     return toPayment(result.rows[0]);
     

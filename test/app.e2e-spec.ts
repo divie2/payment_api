@@ -242,7 +242,7 @@ describe('Payments API (e2e)', () => {
     describe('POST /webhooks/paystack', () => {
     const body = JSON.stringify({ event: 'charge.success', data: { id: 1001, reference: 'e2e-ref-1' } });
     const sign = (raw: string) =>
-      createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!).update(raw).digest('hex');   // BLANK: which env var?
+      createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!).update(raw).digest('hex');
 
     it('rejects a request with no signature (401)', () => {
       return request(app.getHttpServer())
@@ -256,7 +256,7 @@ describe('Payments API (e2e)', () => {
       return request(app.getHttpServer())
         .post('/webhooks/paystack')
         .set('Content-Type', 'application/json')
-        .set('x-paystack-signature', sign(body))      // BLANK: sign WHAT?
+        .set('x-paystack-signature', sign(body))
         .send(body)
         .expect(200);
     });
@@ -266,9 +266,67 @@ describe('Payments API (e2e)', () => {
       return request(app.getHttpServer())
         .post('/webhooks/paystack')
         .set('Content-Type', 'application/json')
-        .set('x-paystack-signature', sign(body))      // BLANK: sign the ORIGINAL or the tampered one?
+        .set('x-paystack-signature', sign(body))      // the attacker reuses the ORIGINAL body's signature
         .send(tampered)
         .expect(401);
+    });
+
+    // helpers for the state-machine tests
+    const createPayment = async () => {
+      const res = await request(app.getHttpServer())
+        .post('/payments')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ amountKobo: 5000, customerEmail: 'webhook@example.com' })
+        .expect(201);
+      return res.body as { id: string; reference: string };
+    };
+
+    const sendEvent = (event: string, id: number, reference: string) => {
+      const raw = JSON.stringify({ event, data: { id, reference } });
+      return request(app.getHttpServer())
+        .post('/webhooks/paystack')
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', sign(raw))
+        .send(raw)
+        .expect(200);
+    };
+
+    const statusOf = async (id: string) => {
+      const res = await request(app.getHttpServer())
+        .get(`/payments/${id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      return res.body.status;
+    };
+
+    it('charge.success moves a pending payment to success', async () => {
+      const payment = await createPayment();
+      expect(await statusOf(payment.id)).toBe('pending');
+
+      await sendEvent('charge.success', 2001, payment.reference);
+
+      expect(await statusOf(payment.id)).toBe('success');
+    });
+
+    it('a late charge.failed does NOT undo a success (forward only)', async () => {
+      const payment = await createPayment();
+      await sendEvent('charge.success', 2002, payment.reference);
+
+      await sendEvent('charge.failed', 2003, payment.reference);   // arrives late, out of order
+
+      expect(await statusOf(payment.id)).toBe('success');
+    });
+
+    it('the same event twice is processed once (duplicate: true)', async () => {
+      const payment = await createPayment();
+
+      const first = await sendEvent('charge.success', 2004, payment.reference);
+      const second = await sendEvent('charge.success', 2004, payment.reference);
+
+      expect(first.body.duplicate).toBe(false);
+      expect(second.body.duplicate).toBe(true);
+      expect(await statusOf(payment.id)).toBe('success');
     });
   });
 

@@ -35,8 +35,8 @@ export class WebhooksController {
       throw new BadRequestException('Malformed webhook payload');
     }
 
-    const isNew = await this.webhooks.record(req.body);
-    return { received: true, duplicate: !isNew };
+    const { duplicate } = await this.webhooks.handle(req.body);
+    return { received: true, duplicate };
   }
 
   // compares two strings in the same amount of time, whether they match early or late

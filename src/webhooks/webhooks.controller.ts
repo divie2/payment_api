@@ -15,15 +15,15 @@ export class WebhooksController {
   ) {}
 
   @Post('paystack')
-  @HttpCode(200)          // BLANK 1: what status tells Paystack "got it, stop retrying"?
+  @HttpCode(200)          // 2xx tells Paystack "got it, stop retrying"
   async handlePaystack(
     @Req() req: RawBodyRequest<Request>,
     @Headers('x-paystack-signature') signature: string | undefined,
   ) {
     const secret = this.config.getOrThrow<string>('PAYSTACK_SECRET_KEY');
 
-    const expected = createHmac('sha512', secret)   // BLANK 2: which algorithm does Paystack use?
-      .update(req.rawBody!)                          // BLANK 3: the ORIGINAL bytes, not req.body
+    const expected = createHmac('sha512', secret)   // Paystack signs with HMAC-SHA512
+      .update(req.rawBody!)                          // the ORIGINAL bytes, not the parsed req.body
       .digest('hex');
 
     if (!signature || !this.safeEqual(expected, signature)) {

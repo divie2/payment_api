@@ -283,7 +283,8 @@ describe('Payments API (e2e)', () => {
     };
 
     const sendEvent = (event: string, id: number, reference: string) => {
-      const raw = JSON.stringify({ event, data: { id, reference } });
+      // real Paystack events always carry amount + currency; these match createPayment()
+      const raw = JSON.stringify({ event, data: { id, reference, amount: 5000, currency: 'NGN' } });
       return request(app.getHttpServer())
         .post('/webhooks/paystack')
         .set('Content-Type', 'application/json')
@@ -327,6 +328,22 @@ describe('Payments API (e2e)', () => {
       expect(first.body.duplicate).toBe(false);
       expect(second.body.duplicate).toBe(true);
       expect(await statusOf(payment.id)).toBe('success');
+    });
+
+    it('charge.success with the WRONG amount leaves the payment pending', async () => {
+      const payment = await createPayment();                // 5000 kobo
+      const raw = JSON.stringify({
+        event: 'charge.success',
+        data: { id: 2005, reference: payment.reference, amount: 50, currency: 'NGN' },   // charged far less
+      });
+      await request(app.getHttpServer())
+        .post('/webhooks/paystack')
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', sign(raw))
+        .send(raw)
+        .expect(200);                                        // 200 so Paystack doesn't retry; a human checks the log
+
+      expect(await statusOf(payment.id)).toBe('pending');   // NOT success: no goods for an underpayment
     });
   });
 

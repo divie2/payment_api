@@ -44,8 +44,8 @@ export class WebhooksService {
       // 2. state machine: only pending can move
       const newStatus = STATUS_FOR_EVENT[payload.event];   // undefined for events we don't handle
       if (newStatus && payload.data.reference) {
-        const { rows } = await client.query<{ status: string; amount_kobo: number; currency: string }>(
-          'SELECT status, amount_kobo, currency FROM payments WHERE reference = $1 FOR UPDATE',   // lock the row
+        const { rows } = await client.query<{ id: string; status: string; amount_kobo: number; currency: string }>(
+          'SELECT id, status, amount_kobo, currency FROM payments WHERE reference = $1 FOR UPDATE',   // lock the row
           [payload.data.reference],
         );
         const payment = rows[0];
@@ -63,6 +63,15 @@ export class WebhooksService {
               'UPDATE payments SET status = $1, updated_at = NOW() WHERE reference = $2',
               [newStatus, payload.data.reference],
             );
+
+            // money actually arrived: record it in the ledger (same transaction!)
+            if (newStatus === 'success') {
+              await client.query(
+                `INSERT INTO ledger_entries (payment_id, entry_type, amount_kobo, currency, source_event_id)
+                 VALUES ($1, 'charge', $2, $3, $4)`,
+                [payment.id, payment.amount_kobo, payment.currency, eventId],
+              );
+            }
           }
         }
       }

@@ -26,7 +26,8 @@ describe('Payments API (e2e)', () => {
 
     // Start every test from an empty table, so results are predictable
     const pool = app.get<Pool>(PG_POOL);
-    await pool.query('TRUNCATE payments, users, webhook_events');
+    await pool.query('TRUNCATE payments, users, webhook_events, ledger_entries');
+    
 
 
 
@@ -169,7 +170,7 @@ describe('Payments API (e2e)', () => {
       .post('/auth/login')
       .send({ email: 'tester@example.com', password: 'wrongpass1' })
       .expect(429);
-  });
+  }, 20_000);   // 5 bcrypt logins are slow on purpose; allow 20 s instead of the default 5 s
 
 
   it('two simultaneous completes: exactly one succeeds', async () => {
@@ -328,6 +329,32 @@ describe('Payments API (e2e)', () => {
       expect(first.body.duplicate).toBe(false);
       expect(second.body.duplicate).toBe(true);
       expect(await statusOf(payment.id)).toBe('success');
+    });
+
+    it('a successful charge writes exactly ONE ledger row, even if the event is sent twice', async () => {
+      const pool = app.get<Pool>(PG_POOL);
+      const payment = await createPayment();
+
+      await sendEvent('charge.success', 2006, payment.reference);
+      await sendEvent('charge.success', 2006, payment.reference);   // duplicate
+
+      const { rows } = await pool.query(
+        'SELECT entry_type, amount_kobo FROM ledger_entries WHERE payment_id = $1',
+        [payment.id],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].entry_type).toBe('charge');
+      expect(Number(rows[0].amount_kobo)).toBe(5000);   // BIGINT comes back from pg as a string
+    });
+
+    it('the ledger is append-only: UPDATE is refused by the database', async () => {
+      const pool = app.get<Pool>(PG_POOL);
+      const payment = await createPayment();
+      await sendEvent('charge.success', 2007, payment.reference);
+
+      await expect(
+        pool.query('UPDATE ledger_entries SET amount_kobo = 1 WHERE payment_id = $1', [payment.id]),
+      ).rejects.toThrow('append-only');
     });
 
     it('charge.success with the WRONG amount leaves the payment pending', async () => {

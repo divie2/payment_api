@@ -1,0 +1,47 @@
+# Starts the whole system with one command:  docker compose up --build
+# Order: db (wait until healthy) -> migrate (run once, must succeed) -> api
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: payments_api
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data      # keep data when the container is removed
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d payments_api"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    # No "ports:" on purpose: only the other containers can reach this DB.
+    # (Your old "pg" container already uses port 5432 on your laptop.)
+
+  migrate:
+    build:
+      context: .
+      target: build                          # the build stage has node-pg-migrate (a dev dependency)
+    command: ["node", "node_modules/node-pg-migrate/bin/node-pg-migrate.js", "up"]
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/payments_api
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      target: runtime
+    env_file: .env                           # JWT_SECRET, PAYSTACK_SECRET_KEY, PORT
+    environment:
+      # overrides the localhost URL from .env: inside Docker, the DB's address is its service name
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/payments_api
+      PORT: "4000"
+    ports:
+      - "4000:4000"                          # laptop port : container port
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

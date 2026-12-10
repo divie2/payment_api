@@ -1,0 +1,15 @@
+# Files Docker must NOT copy into the image.
+# Secrets: an image can be shared or pushed, so secrets must never be baked into it.
+.env
+.env.*
+!.env.example
+
+# Rebuilt inside the image, so the local copies are just slow, heavy noise
+node_modules
+dist
+coverage
+
+# Not needed to run the app
+.git
+test
+*.md

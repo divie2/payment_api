@@ -1,0 +1,47 @@
+# Runs on every push and pull request: a fresh Linux machine installs the app
+# and runs ALL tests against a real Postgres. A red X means something broke.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # A throwaway Postgres just for this run (a "service container")
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: payments_api_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+
+    # Test-only values. Not real secrets: this DB and these keys exist only for this run.
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/payments_api_test
+      JWT_SECRET: ci-test-jwt-secret
+      PAYSTACK_SECRET_KEY: sk_test_ci_only
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build          # catches TypeScript errors
+      - run: npm test               # unit tests
+      - run: npm run migrate:test up
+      - run: npm run test:e2e       # end-to-end tests against the Postgres above

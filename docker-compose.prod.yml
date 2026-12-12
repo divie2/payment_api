@@ -1,0 +1,30 @@
+# Production additions, used ON TOP of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Adds Caddy for HTTPS, hides the API's port, and restarts services after a crash or reboot.
+
+services:
+  db:
+    restart: unless-stopped
+
+  api:
+    restart: unless-stopped
+    ports: !reset []          # no public port 4000: only Caddy reaches the API, on the internal network
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"               # needed for the certificate check and the redirect to HTTPS
+      - "443:443"             # HTTPS
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # keeps the certificate, so a restart doesn't request a new one
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:

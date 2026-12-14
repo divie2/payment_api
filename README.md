@@ -42,13 +42,71 @@ The app checks its configuration at startup: if `DATABASE_URL` is missing, it st
 - `npm run migrate down` – undo the most recent migration
 - `npm run migrate -- create <name> -j sql` – create a new SQL migration file
 
-## Deployment
-The live API runs on one AWS EC2 server (Ubuntu 24.04, `t3.micro`) with Docker Compose.
+## Architecture
 
+```mermaid
+flowchart LR
+    client["Client<br/>(curl, web or mobile app)"]
+    paystack["Paystack<br/>(webhooks)"]
+
+    subgraph ec2["AWS EC2 · Ubuntu · Docker Compose"]
+        caddy["Caddy<br/>HTTPS :443"]
+        subgraph api["NestJS API :4000 (private)"]
+            auth["AuthModule<br/>JWT, roles, rate limits"]
+            payments["PaymentsModule<br/>Idempotency-Key, FOR UPDATE"]
+            webhooks["WebhooksModule<br/>HMAC-SHA512, dedupe, state machine"]
+            health["HealthModule"]
+        end
+        migrate["migrate job<br/>(runs once, before the API)"]
+        db[("PostgreSQL :5432 (private)<br/>users · payments<br/>webhook_events · ledger_entries")]
+    end
+
+    github["GitHub repo"]
+    ci["GitHub Actions CI<br/>build, unit + e2e tests"]
+
+    client -->|"HTTPS + JWT"| caddy
+    paystack -->|"POST /webhooks/paystack"| caddy
+    caddy --> api
+    api --> db
+    migrate -->|"schema changes"| db
+    github -->|"every push"| ci
+    github -.->|"git pull (manual deploy)"| ec2
 ```
-Internet ──HTTPS 443──▶ Caddy ──▶ api (NestJS, port 4000) ──▶ db (PostgreSQL, port 5432)
-                        └──────────── private Docker network ────────────┘
+
+### Webhook flow: `charge.success`
+Everything after the signature check happens in **one database transaction**: it all commits, or none of it does.
+
+```mermaid
+sequenceDiagram
+    participant P as Paystack
+    participant A as API (WebhooksService)
+    participant D as PostgreSQL
+
+    P->>A: POST /webhooks/paystack (x-paystack-signature)
+    A->>A: HMAC-SHA512 over the raw body
+    alt signature wrong
+        A-->>P: 401
+    end
+    A->>D: BEGIN
+    A->>D: INSERT webhook_events ON CONFLICT DO NOTHING
+    alt event already seen
+        A->>D: COMMIT
+        A-->>P: 200 (duplicate: true, nothing changed)
+    end
+    A->>D: SELECT payment ... FOR UPDATE (by reference)
+    Note over A,D: a second webhook for the same payment waits here
+    alt still pending and amount + currency match
+        A->>D: UPDATE payments SET status = 'success'
+        A->>D: INSERT ledger_entries (charge)
+    else not pending, or amount mismatch
+        A->>A: log a warning, change nothing
+    end
+    A->>D: COMMIT
+    A-->>P: 200 (so Paystack stops retrying)
 ```
+
+## Deployment
+The live API runs on one AWS EC2 server (Ubuntu 24.04, `t3.micro`) with Docker Compose (see the diagram above).
 
 - **Caddy** is the only public entry point. It gets and renews a free HTTPS certificate (Let's Encrypt) automatically and forwards requests to the API.
 - **Ports 4000 and 5432 are not public.** The AWS security group only opens 80 and 443 (plus SSH from one IP), and `docker-compose.prod.yml` removes the API's published port. Only Caddy can reach the API, and only the API can reach the database.

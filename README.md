@@ -5,6 +5,8 @@ Learning project: sandbox payments only. No real money or customer data.
 
 The first version was built with Express. It is kept at the git tag `express-v1`.
 
+**Live:** https://34.214.125.165.sslip.io/health
+
 ## Requirements
 - Node.js 22+
 - Docker (for PostgreSQL)
@@ -39,6 +41,30 @@ The app checks its configuration at startup: if `DATABASE_URL` is missing, it st
 - `npm run migrate up` – apply pending database migrations
 - `npm run migrate down` – undo the most recent migration
 - `npm run migrate -- create <name> -j sql` – create a new SQL migration file
+
+## Deployment
+The live API runs on one AWS EC2 server (Ubuntu 24.04, `t3.micro`) with Docker Compose.
+
+```
+Internet ──HTTPS 443──▶ Caddy ──▶ api (NestJS, port 4000) ──▶ db (PostgreSQL, port 5432)
+                        └──────────── private Docker network ────────────┘
+```
+
+- **Caddy** is the only public entry point. It gets and renews a free HTTPS certificate (Let's Encrypt) automatically and forwards requests to the API.
+- **Ports 4000 and 5432 are not public.** The AWS security group only opens 80 and 443 (plus SSH from one IP), and `docker-compose.prod.yml` removes the API's published port. Only Caddy can reach the API, and only the API can reach the database.
+- **Trust proxy:** the app trusts exactly one proxy (`app.set('trust proxy', 1)`), so rate limits use the real client IP from Caddy instead of Caddy's own address.
+- **Secrets** (`JWT_SECRET`, `POSTGRES_PASSWORD`, `PAYSTACK_SECRET_KEY`) live only in a `.env` file on the server (`chmod 600`), generated with `openssl rand -hex 32`. They are never committed; CI uses throwaway test values.
+- **Migrations** run automatically on every start (the `migrate` service), before the API starts.
+- **Restarts:** services use `restart: unless-stopped`, so they come back after a crash or a reboot.
+
+Deploy or update (on the server):
+```bash
+git pull
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+docker compose up -d --build
+docker compose ps
+```
+Set `DOMAIN` in `.env` (see `.env.example`), for example `1-2-3-4.sslip.io` or a real domain pointing at the server.
 
 ## Errors
 All responses are JSON. Errors use NestJS's standard shape:

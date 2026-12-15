@@ -26,7 +26,6 @@ export class AuthController {
     @Post('login')
     @HttpCode(200)
     @Throttle({ default: { limit: 5, ttl: 60_000 } })   // 5 attempts per minute
-    @Post('login')
         async login(@Body() dto: LoginDto):Promise<{accessToken: string;}> {
             return await this.authService.login(dto)
         }

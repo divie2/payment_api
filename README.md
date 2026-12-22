@@ -7,6 +7,8 @@ The first version was built with Express. It is kept at the git tag `express-v1`
 
 **Live:** https://34.214.125.165.sslip.io/health
 
+**Design write-up:** [docs/system-design.md](docs/system-design.md): rules, failure cases, trade-offs and how it would scale.
+
 ## Requirements
 - Node.js 22+
 - Docker (for PostgreSQL)

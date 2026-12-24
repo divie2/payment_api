@@ -5,7 +5,7 @@ Learning project: sandbox payments only. No real money or customer data.
 
 The first version was built with Express. It is kept at the git tag `express-v1`.
 
-**Live:** https://34.214.125.165.sslip.io/health
+**Deployment:** ran live on AWS EC2 behind Caddy (HTTPS) in December 2026; the server has since been shut down to save cost. See [Deployment](#deployment) to run it yourself.
 
 **Design write-up:** [docs/system-design.md](docs/system-design.md): rules, failure cases, trade-offs and how it would scale.
 
@@ -108,7 +108,7 @@ sequenceDiagram
 ```
 
 ## Deployment
-The live API runs on one AWS EC2 server (Ubuntu 24.04, `t3.micro`) with Docker Compose (see the diagram above).
+The API was deployed on one AWS EC2 server (Ubuntu 24.04, `t3.micro`) with Docker Compose (see the diagram above).
 
 - **Caddy** is the only public entry point. It gets and renews a free HTTPS certificate (Let's Encrypt) automatically and forwards requests to the API.
 - **Ports 4000 and 5432 are not public.** The AWS security group only opens 80 and 443 (plus SSH from one IP), and `docker-compose.prod.yml` removes the API's published port. Only Caddy can reach the API, and only the API can reach the database.
